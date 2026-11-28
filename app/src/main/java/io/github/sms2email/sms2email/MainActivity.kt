@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,6 +63,11 @@ class MainActivity : ComponentActivity() {
   private val smsGranted = MutableStateFlow(false)
   private val phoneGranted = MutableStateFlow(false)
   private val notificationGranted = MutableStateFlow(false)
+  private val companionDevices = MutableStateFlow<List<String>?>(null)
+  private val companionChooserLauncher =
+      registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        refreshCompanion()
+      }
   private val matrixRooms = MutableStateFlow<Map<String, List<MatrixRoomOption>>>(emptyMap())
   private val matrixLoading = MutableStateFlow<Set<String>>(emptySet())
   private val verification = MutableStateFlow<MatrixVerificationPrompt?>(null)
@@ -90,6 +96,7 @@ class MainActivity : ComponentActivity() {
         val sms by smsGranted.collectAsState()
         val phone by phoneGranted.collectAsState()
         val notifications by notificationGranted.collectAsState()
+        val companions by companionDevices.collectAsState()
         val rooms by matrixRooms.collectAsState()
         val loading by matrixLoading.collectAsState()
         val verified by verifiedMatrixIds.collectAsState()
@@ -130,6 +137,12 @@ class MainActivity : ComponentActivity() {
                 onVerifyMatrix = ::verifyMatrix,
                 onSelectMatrixRoom = { id, roomId ->
                   scope.launch { updateMatrix(this@MainActivity, id) { it.copy(roomId = roomId) } }
+                },
+                companionDevices = companions,
+                onPairCompanion = ::pairCompanion,
+                onRemoveCompanion = {
+                  removeCompanionPairing(this@MainActivity)
+                  refreshCompanion()
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -348,6 +361,24 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  override fun onResume() {
+    super.onResume()
+    refreshCompanion()
+  }
+
+  private fun refreshCompanion() {
+    notifyIfCompanionLost(this)
+    associatedCompanionDevices(this)?.let { companionDevices.value = it }
+  }
+
+  private fun pairCompanion() =
+      startCompanionPairing(
+          this,
+          launch = { companionChooserLauncher.launch(IntentSenderRequest.Builder(it).build()) },
+          onAssociated = ::refreshCompanion,
+          onFailure = ::toast,
+      )
 
   private fun runVerification(block: suspend (SessionVerificationController) -> Unit) {
     val controller = activeController ?: return
