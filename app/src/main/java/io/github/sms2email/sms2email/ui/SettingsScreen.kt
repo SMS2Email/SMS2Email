@@ -90,6 +90,10 @@ fun SettingsScreen(
     onRequestPhonePermission: () -> Unit,
     isNotificationPermissionGranted: Boolean,
     onRequestNotificationPermission: () -> Unit,
+    companionRelevant: Boolean = false,
+    companionDevices: List<String> = emptyList(),
+    onPairCompanion: () -> Unit = {},
+    onRemoveCompanion: () -> Unit = {},
     matrixRooms: Map<String, List<MatrixRoomOption>> = emptyMap(),
     loadingMatrix: Set<String> = emptySet(),
     onConnectMatrix: (MatrixPreference) -> Unit = {},
@@ -156,6 +160,9 @@ fun SettingsScreen(
         description = "Used to report delivery success and failure.",
         onRequest = onRequestNotificationPermission,
     )
+    if (companionRelevant) {
+      CompanionCard(companionDevices, onPairCompanion, onRemoveCompanion)
+    }
 
     EmailCards(
         context = context,
@@ -212,6 +219,50 @@ fun SettingsScreen(
                 context.startActivity(Intent(context, AboutActivity::class.java))
               },
       )
+    }
+  }
+}
+
+@Composable
+private fun CompanionCard(
+    devices: List<String>,
+    onPair: () -> Unit,
+    onRemove: () -> Unit,
+) {
+  val paired = devices.isNotEmpty()
+  Card(
+      modifier = Modifier.fillMaxWidth(),
+      colors =
+          CardDefaults.cardColors(
+              containerColor =
+                  if (paired) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceVariant,
+          ),
+  ) {
+    Column(modifier = Modifier.padding(12.dp)) {
+      Text(
+          text =
+              if (paired) "✓ Companion device: ${devices.joinToString()}"
+              else "Companion device (recommended)",
+          style = MaterialTheme.typography.titleSmall,
+      )
+      if (!paired) {
+        Text(
+            "Android 17 delays SMS containing verification codes for 3 hours for most apps. " +
+                "Companion apps of connected devices are exempt. Associating any Bluetooth " +
+                "device in the list has been enough in testing; the device did not need to be " +
+                "connected or nearby.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Button(onClick = onPair, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+          Text("Associate a companion device")
+        }
+      } else {
+        OutlinedButton(onClick = onRemove, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+          Text("Remove association")
+        }
+      }
     }
   }
 }
