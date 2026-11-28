@@ -42,7 +42,7 @@ fun notifySmsForwarding(
   )
 }
 
-private fun notify(
+internal fun notify(
     context: Context,
     id: Int,
     title: String,
