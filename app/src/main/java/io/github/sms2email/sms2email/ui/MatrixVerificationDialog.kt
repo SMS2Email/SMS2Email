@@ -10,122 +10,114 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.matrix.rustcomponents.sdk.SessionVerificationController
-import org.matrix.rustcomponents.sdk.SessionVerificationRequestDetails
+import kotlinx.coroutines.delay
 
 sealed interface MatrixVerificationPrompt {
-  val controller: SessionVerificationController
-
-  data class Incoming(
-      override val controller: SessionVerificationController,
-      val details: SessionVerificationRequestDetails,
-  ) : MatrixVerificationPrompt
-
-  data class Waiting(
-      override val controller: SessionVerificationController,
-      val message: String,
-  ) : MatrixVerificationPrompt
-
-  data class Emojis(
-      override val controller: SessionVerificationController,
-      val emojis: List<MatrixSasEmoji>,
-  ) : MatrixVerificationPrompt
-
-  data class Decimals(
-      override val controller: SessionVerificationController,
-      val values: List<Int>,
-  ) : MatrixVerificationPrompt
-
-  data class Finished(override val controller: SessionVerificationController) :
+  data class Incoming(val userId: String, val device: String, val flowId: String) :
       MatrixVerificationPrompt
 
-  data class Failed(
-      override val controller: SessionVerificationController,
-      val message: String,
-  ) : MatrixVerificationPrompt
-}
+  data class Waiting(val message: String) : MatrixVerificationPrompt
 
-data class MatrixSasEmoji(val symbol: String, val description: String)
+  data class Emojis(val emojis: List<Pair<String, String>>) : MatrixVerificationPrompt
+
+  data class Decimals(val values: List<Int>) : MatrixVerificationPrompt
+
+  data object Finished : MatrixVerificationPrompt
+
+  data class Failed(val message: String) : MatrixVerificationPrompt
+}
 
 @Composable
 fun MatrixVerificationDialog(
     prompt: MatrixVerificationPrompt,
     onAccept: () -> Unit,
-    onReject: () -> Unit,
     onConfirm: () -> Unit,
     onMismatch: () -> Unit,
     onCancel: () -> Unit,
     onDone: () -> Unit,
 ) {
-  val incoming = prompt as? MatrixVerificationPrompt.Incoming
-  val emojiSas = prompt as? MatrixVerificationPrompt.Emojis
-  val decimalSas = prompt as? MatrixVerificationPrompt.Decimals
-  val finished = prompt is MatrixVerificationPrompt.Finished
-  val failed = prompt as? MatrixVerificationPrompt.Failed
+  if (prompt is MatrixVerificationPrompt.Finished) {
+    var seconds by remember(prompt) { mutableIntStateOf(5) }
+    LaunchedEffect(prompt) {
+      repeat(5) {
+        delay(1_000)
+        seconds--
+      }
+      onDone()
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        confirmButton = { Button(onClick = onDone) { Text("Done (${seconds}s)") } },
+    )
+    return
+  }
 
   AlertDialog(
-      onDismissRequest = { if (finished || failed != null) onDone() else onCancel() },
+      onDismissRequest = {
+        if (prompt is MatrixVerificationPrompt.Failed) onDone() else onCancel()
+      },
       title = {
         Text(
-            when {
-              incoming != null -> "Verify this device"
-              emojiSas != null || decimalSas != null -> "Compare security codes"
-              finished -> "Device verified"
-              failed != null -> "Verification ended"
-              else -> "Waiting for verification"
+            when (prompt) {
+              is MatrixVerificationPrompt.Incoming -> "Verify this device"
+              is MatrixVerificationPrompt.Emojis,
+              is MatrixVerificationPrompt.Decimals -> "Compare security codes"
+              is MatrixVerificationPrompt.Failed -> "Verification ended"
+              is MatrixVerificationPrompt.Waiting -> "Waiting for verification"
             },
         )
       },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          when {
-            incoming != null -> {
-              val details = incoming.details
-              Text(
-                  "${details.senderProfile.userId} wants to verify " +
-                      (details.deviceDisplayName ?: details.deviceId) +
-                      ". Accept only if you started this on your other device.")
-            }
-            emojiSas != null -> {
+          when (prompt) {
+            is MatrixVerificationPrompt.Incoming ->
+                Text(
+                    "${prompt.userId} wants to verify ${prompt.device}. Accept only if you started this on your other device.")
+            is MatrixVerificationPrompt.Emojis -> {
               Text("Compare these seven emoji, in order, with the other device.")
-              emojiSas.emojis.forEachIndexed { index, emoji ->
+              prompt.emojis.forEachIndexed { index, (symbol, description) ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Text(emoji.symbol, fontSize = 28.sp)
-                  Text(
-                      "${index + 1}. ${emoji.description}", modifier = Modifier.padding(top = 6.dp))
+                  Text(symbol, fontSize = 28.sp)
+                  Text("${index + 1}. $description", modifier = Modifier.padding(top = 6.dp))
                 }
               }
             }
-            decimalSas != null -> {
+            is MatrixVerificationPrompt.Decimals -> {
               Text("Compare this code with the other device:")
-              Text(decimalSas.values.joinToString(" - "), fontSize = 24.sp)
+              Text(prompt.values.joinToString(" - "), fontSize = 24.sp)
             }
-            finished -> Text("The Matrix device verification completed successfully.")
-            failed != null -> Text(failed.message)
-            prompt is MatrixVerificationPrompt.Waiting -> Text(prompt.message)
+            is MatrixVerificationPrompt.Failed -> Text(prompt.message)
+            is MatrixVerificationPrompt.Waiting -> Text(prompt.message)
           }
         }
       },
       confirmButton = {
-        when {
-          incoming != null -> Button(onClick = onAccept) { Text("Accept") }
-          emojiSas != null || decimalSas != null ->
-              Button(onClick = onConfirm) { Text("They match") }
-          finished || failed != null -> Button(onClick = onDone) { Text("Done") }
-          else -> TextButton(onClick = onCancel) { Text("Cancel") }
+        when (prompt) {
+          is MatrixVerificationPrompt.Incoming -> Button(onClick = onAccept) { Text("Accept") }
+          is MatrixVerificationPrompt.Emojis,
+          is MatrixVerificationPrompt.Decimals -> Button(onClick = onConfirm) { Text("They match") }
+          is MatrixVerificationPrompt.Failed -> Button(onClick = onDone) { Text("Done") }
+          is MatrixVerificationPrompt.Waiting -> TextButton(onClick = onCancel) { Text("Cancel") }
         }
       },
       dismissButton = {
-        when {
-          incoming != null -> TextButton(onClick = onReject) { Text("Reject") }
-          emojiSas != null || decimalSas != null ->
+        when (prompt) {
+          is MatrixVerificationPrompt.Incoming -> TextButton(onClick = onCancel) { Text("Reject") }
+          is MatrixVerificationPrompt.Emojis,
+          is MatrixVerificationPrompt.Decimals ->
               TextButton(onClick = onMismatch) { Text("They differ") }
+          else -> Unit
         }
       },
   )

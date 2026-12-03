@@ -32,5 +32,8 @@
 -dontwarn java.awt.HeadlessException
 -dontwarn java.awt.Window
 
+# Rustls calls the Android certificate verifier through JNI.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
 # Protobuf-lite resolves generated message fields by their original names.
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }

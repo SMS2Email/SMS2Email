@@ -99,6 +99,7 @@ dependencies {
   implementation(libs.android.mail)
   implementation(libs.android.activation)
   implementation(libs.matrix.rust.sdk.android)
+  implementation("org.rustls:rustls-platform-verifier:0.2.0")
   implementation(libs.aboutlibraries.core)
   implementation(libs.aboutlibraries.compose.m3)
   implementation(libs.androidx.compose.material.icons.extended)

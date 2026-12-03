@@ -34,84 +34,68 @@ import io.github.sms2email.sms2email.preferences.updateMatrix
 import io.github.sms2email.sms2email.send.MatrixSdkSession
 import io.github.sms2email.sms2email.send.forgetMatrixSession
 import io.github.sms2email.sms2email.send.getMatrixSession
+import io.github.sms2email.sms2email.send.loadJoinedRooms
+import io.github.sms2email.sms2email.send.markMatrixVerified
 import io.github.sms2email.sms2email.send.newMatrixLoginClient
-import io.github.sms2email.sms2email.ui.MatrixSasEmoji
+import io.github.sms2email.sms2email.send.verifiedMatrixIds
 import io.github.sms2email.sms2email.ui.MatrixVerificationDialog
 import io.github.sms2email.sms2email.ui.MatrixVerificationPrompt
 import io.github.sms2email.sms2email.ui.SettingsScreen
 import io.github.sms2email.sms2email.ui.theme.SMS2EmailTheme
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.matrix.rustcomponents.sdk.Client
-import org.matrix.rustcomponents.sdk.Membership
 import org.matrix.rustcomponents.sdk.SessionVerificationController
 import org.matrix.rustcomponents.sdk.SessionVerificationControllerDelegate
 import org.matrix.rustcomponents.sdk.SessionVerificationData
+import org.matrix.rustcomponents.sdk.SessionVerificationRequestDetails
 import org.matrix.rustcomponents.sdk.SsoHandler
 
 class MainActivity : ComponentActivity() {
-  private val smsPermissionGranted = MutableStateFlow(false)
-  private val phonePermissionGranted = MutableStateFlow(false)
-  private val notificationPermissionGranted = MutableStateFlow(false)
+  private val smsGranted = MutableStateFlow(false)
+  private val phoneGranted = MutableStateFlow(false)
+  private val notificationGranted = MutableStateFlow(false)
   private val matrixRooms = MutableStateFlow<Map<String, List<MatrixRoomOption>>>(emptyMap())
   private val matrixLoading = MutableStateFlow<Set<String>>(emptySet())
-  private val matrixVerification = MutableStateFlow<MatrixVerificationPrompt?>(null)
-  private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-  private val verificationControllers = mutableSetOf<SessionVerificationController>()
-  private var matrixLoginJob: Job? = null
-  private var pendingMatrix: MatrixPreference? = null
-  private var pendingLoginClient: Client? = null
-  private var pendingSsoHandler: SsoHandler? = null
-  private var handledMatrixCallback: String? = null
+  private val verification = MutableStateFlow<MatrixVerificationPrompt?>(null)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private val attachedControllers = mutableSetOf<SessionVerificationController>()
+  private var activeController: SessionVerificationController? = null
+  private var loginJob: Job? = null
+  private var pendingLogin: Triple<MatrixPreference, Client, SsoHandler>? = null
+  private var handledCallback: String? = null
 
-  private val smsPermissionLauncher =
-      registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) Toast.makeText(this, "SMS permission denied", Toast.LENGTH_SHORT).show()
-        smsPermissionGranted.value = granted
-      }
-
-  private val phonePermissionLauncher =
-      registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) Toast.makeText(this, "Phone permission denied", Toast.LENGTH_SHORT).show()
-        phonePermissionGranted.value = granted
-      }
-
-  private val notificationPermissionLauncher =
-      registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted)
-            Toast.makeText(this, "Notification permission denied", Toast.LENGTH_SHORT).show()
-        notificationPermissionGranted.value = granted
-      }
+  private val smsLauncher = permissionLauncher(smsGranted, "SMS")
+  private val phoneLauncher = permissionLauncher(phoneGranted, "Phone")
+  private val notificationLauncher = permissionLauncher(notificationGranted, "Notification")
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    smsPermissionGranted.value = hasPermission(Manifest.permission.RECEIVE_SMS)
-    phonePermissionGranted.value = hasPermission(Manifest.permission.READ_PHONE_STATE)
-    notificationPermissionGranted.value = hasNotificationPermission()
+    smsGranted.value = hasPermission(Manifest.permission.RECEIVE_SMS)
+    phoneGranted.value = hasPermission(Manifest.permission.READ_PHONE_STATE)
+    notificationGranted.value =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
 
     setContent {
       SMS2EmailTheme {
-        val isDark = isSystemInDarkTheme()
-        val smsGranted by smsPermissionGranted.collectAsState()
-        val phoneGranted by phonePermissionGranted.collectAsState()
-        val notificationsGranted by notificationPermissionGranted.collectAsState()
+        val sms by smsGranted.collectAsState()
+        val phone by phoneGranted.collectAsState()
+        val notifications by notificationGranted.collectAsState()
         val rooms by matrixRooms.collectAsState()
-        val loadingMatrix by matrixLoading.collectAsState()
-        val verification by matrixVerification.collectAsState()
-        Box(
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        ) {
-          if (isDark) {
+        val loading by matrixLoading.collectAsState()
+        val verified by verifiedMatrixIds.collectAsState()
+        val prompt by verification.collectAsState()
+        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+          if (isSystemInDarkTheme()) {
             Image(
                 painter = painterResource(id = R.drawable.background_dark),
                 contentDescription = "Background",
@@ -127,41 +111,72 @@ class MainActivity : ComponentActivity() {
           ) {
             SettingsScreen(
                 context = this@MainActivity,
-                isSmsPermissionGranted = smsGranted,
-                onRequestSmsPermission = {
-                  smsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS)
-                },
-                isPhonePermissionGranted = phoneGranted,
+                isSmsPermissionGranted = sms,
+                onRequestSmsPermission = { smsLauncher.launch(Manifest.permission.RECEIVE_SMS) },
+                isPhonePermissionGranted = phone,
                 onRequestPhonePermission = {
-                  phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                  phoneLauncher.launch(Manifest.permission.READ_PHONE_STATE)
                 },
-                isNotificationPermissionGranted = notificationsGranted,
+                isNotificationPermissionGranted = notifications,
                 onRequestNotificationPermission = {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                   }
                 },
                 matrixRooms = rooms,
-                loadingMatrix = loadingMatrix,
+                loadingMatrix = loading,
+                verifiedMatrix = verified,
                 onConnectMatrix = ::connectMatrix,
                 onVerifyMatrix = ::verifyMatrix,
                 onSelectMatrixRoom = { id, roomId ->
-                  activityScope.launch {
-                    updateMatrix(this@MainActivity, id) { it.copy(roomId = roomId) }
-                  }
+                  scope.launch { updateMatrix(this@MainActivity, id) { it.copy(roomId = roomId) } }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
           }
-          verification?.let { prompt ->
+          prompt?.let { active ->
             MatrixVerificationDialog(
-                prompt = prompt,
-                onAccept = { acceptVerification(prompt) },
-                onReject = { cancelVerification(prompt) },
-                onConfirm = { confirmVerification(prompt) },
-                onMismatch = { mismatchVerification(prompt) },
-                onCancel = { cancelVerification(prompt) },
-                onDone = { matrixVerification.value = null },
+                prompt = active,
+                onAccept = {
+                  val incoming =
+                      active as? MatrixVerificationPrompt.Incoming
+                          ?: return@MatrixVerificationDialog
+                  runVerification {
+                    it.acknowledgeVerificationRequest(incoming.userId, incoming.flowId)
+                    it.acceptVerificationRequest()
+                    verification.value =
+                        MatrixVerificationPrompt.Waiting(
+                            "Waiting for the other device to start emoji comparison…")
+                  }
+                },
+                onConfirm = {
+                  runVerification {
+                    it.approveVerification()
+                    verification.value =
+                        MatrixVerificationPrompt.Waiting("Finishing device verification…")
+                  }
+                },
+                onMismatch = {
+                  runVerification {
+                    it.declineVerification()
+                    verification.value =
+                        MatrixVerificationPrompt.Failed("The security codes did not match.")
+                  }
+                },
+                onCancel = {
+                  scope.launch {
+                    runCatching {
+                      activeController?.let { controller ->
+                        if (active is MatrixVerificationPrompt.Incoming) {
+                          controller.acknowledgeVerificationRequest(active.userId, active.flowId)
+                        }
+                        controller.cancelVerification()
+                      }
+                    }
+                    verification.value = null
+                  }
+                },
+                onDone = { verification.value = null },
             )
           }
         }
@@ -178,43 +193,52 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
-    verificationControllers.forEach { it.setDelegate(null) }
-    verificationControllers.clear()
-    activityScope.cancel()
+    clearPendingLogin()
+    attachedControllers.forEach { it.setDelegate(null) }
+    attachedControllers.clear()
+    scope.cancel()
     super.onDestroy()
   }
 
+  private fun permissionLauncher(state: MutableStateFlow<Boolean>, label: String) =
+      registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(this, "$label permission denied", Toast.LENGTH_SHORT).show()
+        state.value = granted
+      }
+
+  private fun hasPermission(permission: String) =
+      ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+  private fun clearPendingLogin() {
+    pendingLogin?.let { (_, client, handler) ->
+      handler.close()
+      client.close()
+    }
+    pendingLogin = null
+  }
+
   private fun connectMatrix(matrix: MatrixPreference) {
-    matrixLoginJob?.cancel()
+    loginJob?.cancel()
     clearPendingLogin()
-    handledMatrixCallback = null
-    pendingMatrix = matrix
-    matrixLoginJob =
-        activityScope.launch {
-          var loginClient: Client? = null
-          var ssoHandler: SsoHandler? = null
+    handledCallback = null
+    loginJob =
+        scope.launch {
+          var client: Client? = null
+          var handler: SsoHandler? = null
           try {
-            val client = withContext(Dispatchers.IO) { newMatrixLoginClient(matrix) }
-            loginClient = client
-            val handler =
+            client = newMatrixLoginClient(this@MainActivity, matrix.homeserver)
+            handler =
                 withContext(Dispatchers.IO) { client.startSsoLogin(MATRIX_SSO_REDIRECT, null) }
-            ssoHandler = handler
-            pendingLoginClient = client
-            pendingSsoHandler = handler
+            pendingLogin = Triple(matrix, client, handler)
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(handler.url())))
-            loginClient = null
-            ssoHandler = null
-          } catch (exception: Exception) {
+            client = null
+            handler = null
+          } catch (error: Throwable) {
             clearPendingLogin()
-            Toast.makeText(
-                    this@MainActivity,
-                    exception.message ?: "Unable to start Matrix login",
-                    Toast.LENGTH_LONG,
-                )
-                .show()
+            toast(error.message ?: "Unable to start Matrix login")
           } finally {
-            ssoHandler?.close()
-            loginClient?.close()
+            handler?.close()
+            client?.close()
           }
         }
   }
@@ -225,44 +249,32 @@ class MainActivity : ComponentActivity() {
             ?.data
             ?.takeIf { it.scheme == "sms2email" && it.host == "matrix" && it.path == "/sso" }
             ?.toString() ?: return
-    if (callbackUrl == handledMatrixCallback) return
-    if (pendingLoginClient == null || pendingSsoHandler == null) {
-      Toast.makeText(this, "Matrix login expired. Please sign in again.", Toast.LENGTH_LONG).show()
+    if (callbackUrl == handledCallback) return
+    val pending = pendingLogin
+    if (pending == null) {
+      toast("Matrix login expired. Please sign in again.")
       return
     }
-    handledMatrixCallback = callbackUrl
-    pendingMatrix?.id?.let { matrixLoading.value = matrixLoading.value + it }
-    matrixLoginJob = activityScope.launch { finishMatrixLogin(callbackUrl) }
+    handledCallback = callbackUrl
+    pendingLogin = null
+    loginJob = scope.launch { finishMatrixLogin(pending, callbackUrl) }
   }
 
-  private fun clearPendingLogin() {
-    pendingSsoHandler?.close()
-    pendingLoginClient?.close()
-    pendingSsoHandler = null
-    pendingLoginClient = null
-  }
-
-  private suspend fun finishMatrixLogin(callbackUrl: String) {
-    val matrix = pendingMatrix
-    val loginClient = pendingLoginClient
-    val ssoHandler = pendingSsoHandler
-    pendingLoginClient = null
-    pendingSsoHandler = null
-    if (matrix == null || loginClient == null || ssoHandler == null) {
-      ssoHandler?.close()
-      loginClient?.close()
-      return
-    }
-    val matrixId = matrix.id
+  private suspend fun finishMatrixLogin(
+      pending: Triple<MatrixPreference, Client, SsoHandler>,
+      callbackUrl: String,
+  ) {
+    val (matrix, client, handler) = pending
+    matrixLoading.update { it + matrix.id }
     try {
       val session =
           withContext(Dispatchers.IO) {
-            ssoHandler.finish(callbackUrl)
-            loginClient.session()
+            handler.finish(callbackUrl)
+            client.session()
           }
-      forgetMatrixSession(matrixId)
-      var connectedMatrix: MatrixPreference? = null
-      updateMatrix(this, matrixId) {
+      forgetMatrixSession(matrix.id)
+      var saved: MatrixPreference? = null
+      updateMatrix(this, matrix.id) {
         it.copy(
                 homeserver = session.homeserverUrl,
                 user = session.userId,
@@ -271,153 +283,113 @@ class MainActivity : ComponentActivity() {
                 roomId = "",
                 deviceId = session.deviceId,
             )
-            .also { connectedMatrix = it }
+            .also { updated -> saved = updated }
       }
-      val savedMatrix = connectedMatrix ?: error("Matrix preference disappeared")
-      val matrixSession = getMatrixSession(this, savedMatrix)
-      attachVerificationDelegate(matrixSession)
-      val rooms = loadJoinedRooms(matrixSession)
-      matrixRooms.value = matrixRooms.value + (matrixId to rooms)
+      val loaded = loadMatrix(saved ?: error("Matrix preference disappeared"))
+      matrixRooms.update { it + (matrix.id to loaded) }
       Toast.makeText(this, "Matrix connected. Select a room.", Toast.LENGTH_SHORT).show()
-      requestDeviceVerification(matrixSession)
-    } catch (exception: Exception) {
-      Toast.makeText(
-              this,
-              exception.message ?: "Matrix browser login failed",
-              Toast.LENGTH_LONG,
-          )
-          .show()
+    } catch (error: Throwable) {
+      toast(error.message ?: "Matrix browser login failed")
     } finally {
-      ssoHandler.close()
-      loginClient.close()
-      matrixLoading.value = matrixLoading.value - matrixId
+      handler.close()
+      client.close()
+      matrixLoading.update { it - matrix.id }
     }
   }
 
   private fun loadPersistedMatrixRooms() {
-    activityScope.launch {
+    scope.launch {
       val matrices =
-          try {
-            getConfig(this@MainActivity).matrix.filter {
-              it.homeserver.startsWith("https://") &&
-                  it.user.isNotBlank() &&
-                  it.accessToken.isNotBlank() &&
-                  it.deviceId.isNotBlank()
-            }
-          } catch (_: Exception) {
-            emptyList()
-          }
+          runCatching { getConfig(this@MainActivity).matrix }
+              .getOrDefault(emptyList())
+              .filter {
+                it.homeserver.startsWith("https://") &&
+                    it.user.isNotBlank() &&
+                    it.accessToken.isNotBlank() &&
+                    it.deviceId.isNotBlank()
+              }
       matrices.forEach { matrix ->
-        matrixLoading.value = matrixLoading.value + matrix.id
+        matrixLoading.update { it + matrix.id }
         try {
-          val session = getMatrixSession(this@MainActivity, matrix)
-          attachVerificationDelegate(session)
-          val rooms = loadJoinedRooms(session)
-          matrixRooms.value = matrixRooms.value + (matrix.id to rooms)
-        } catch (_: Exception) {
-          // Keep the sender visible; the UI will explain that no rooms are available.
+          val rooms = loadMatrix(matrix)
+          matrixRooms.update { it + (matrix.id to rooms) }
+        } catch (_: Throwable) {
+          // Keep the sender visible; the UI shows no rooms available.
         } finally {
-          matrixLoading.value = matrixLoading.value - matrix.id
+          matrixLoading.update { it - matrix.id }
         }
       }
     }
   }
 
-  private suspend fun loadJoinedRooms(session: MatrixSdkSession): List<MatrixRoomOption> =
-      withTimeout(TimeUnit.SECONDS.toMillis(30)) {
-        while (true) {
-          val rooms = withContext(Dispatchers.IO) { session.client.rooms() }
-          val options =
-              try {
-                rooms.mapNotNull { room ->
-                  if (room.membership() != Membership.JOINED) return@mapNotNull null
-                  val name = room.displayName().orEmpty()
-                  MatrixRoomOption(
-                      id = room.id(),
-                      name = name.ifBlank { room.canonicalAlias().orEmpty().ifBlank { room.id() } },
-                  )
-                }
-              } finally {
-                rooms.forEach { it.close() }
-              }
-          if (options.isNotEmpty()) return@withTimeout options
-          delay(500)
-        }
-        emptyList()
-      }
+  private suspend fun loadMatrix(matrix: MatrixPreference): List<MatrixRoomOption> {
+    val session = getMatrixSession(this, matrix)
+    attachVerificationDelegate(matrix.id, session)
+    return loadJoinedRooms(session)
+  }
 
   private fun verifyMatrix(matrix: MatrixPreference) {
-    activityScope.launch {
+    scope.launch {
       try {
         val session = getMatrixSession(this@MainActivity, matrix)
-        attachVerificationDelegate(session)
-        requestDeviceVerification(session)
-      } catch (exception: Exception) {
-        Toast.makeText(
-                this@MainActivity,
-                exception.message ?: "Unable to start device verification",
-                Toast.LENGTH_LONG,
-            )
-            .show()
+        attachVerificationDelegate(matrix.id, session)
+        activeController = session.verificationController
+        verification.value =
+            MatrixVerificationPrompt.Waiting(
+                "Sending a verification request to your other Matrix device…")
+        session.verificationController.requestDeviceVerification()
+        verification.value =
+            MatrixVerificationPrompt.Waiting(
+                "Waiting for your other Matrix device to accept the request…")
+      } catch (error: Throwable) {
+        verification.value =
+            MatrixVerificationPrompt.Failed(
+                error.message ?: "Unable to request device verification.")
       }
     }
   }
 
-  private suspend fun requestDeviceVerification(session: MatrixSdkSession) {
-    matrixVerification.value =
-        MatrixVerificationPrompt.Waiting(
-            session.verificationController,
-            "Sending a verification request to your other Matrix device…",
-        )
-    try {
-      session.verificationController.requestDeviceVerification()
-      matrixVerification.value =
-          MatrixVerificationPrompt.Waiting(
-              session.verificationController,
-              "Waiting for your other Matrix device to accept the request…",
-          )
-    } catch (exception: Exception) {
-      matrixVerification.value =
-          MatrixVerificationPrompt.Failed(
-              session.verificationController,
-              exception.message ?: "Unable to request device verification.",
-          )
+  private fun runVerification(block: suspend (SessionVerificationController) -> Unit) {
+    val controller = activeController ?: return
+    scope.launch {
+      try {
+        block(controller)
+      } catch (error: Throwable) {
+        verification.value =
+            MatrixVerificationPrompt.Failed(error.message ?: "Device verification failed.")
+      }
     }
   }
 
-  private fun attachVerificationDelegate(session: MatrixSdkSession) {
+  private fun attachVerificationDelegate(matrixId: String, session: MatrixSdkSession) {
     val controller = session.verificationController
-    if (!verificationControllers.add(controller)) return
+    if (!attachedControllers.add(controller)) return
     controller.setDelegate(
         object : SessionVerificationControllerDelegate {
-          override fun didReceiveVerificationRequest(
-              details: org.matrix.rustcomponents.sdk.SessionVerificationRequestDetails,
-          ) {
-            activityScope.launch {
-              matrixVerification.value = MatrixVerificationPrompt.Incoming(controller, details)
+          override fun didReceiveVerificationRequest(details: SessionVerificationRequestDetails) {
+            scope.launch {
+              activeController = controller
+              verification.value =
+                  MatrixVerificationPrompt.Incoming(
+                      details.senderProfile.userId,
+                      details.deviceDisplayName ?: details.deviceId,
+                      details.flowId,
+                  )
             }
           }
 
           override fun didAcceptVerificationRequest() {
-            activityScope.launch {
-              try {
-                controller.startSasVerification()
-                matrixVerification.value =
-                    MatrixVerificationPrompt.Waiting(controller, "Starting emoji comparison…")
-              } catch (exception: Exception) {
-                matrixVerification.value =
-                    MatrixVerificationPrompt.Failed(
-                        controller,
-                        exception.message ?: "Unable to start emoji comparison.",
-                    )
-              }
+            activeController = controller
+            runVerification {
+              it.startSasVerification()
+              verification.value = MatrixVerificationPrompt.Waiting("Starting emoji comparison…")
             }
           }
 
           override fun didStartSasVerification() {
-            activityScope.launch {
-              matrixVerification.value =
-                  MatrixVerificationPrompt.Waiting(controller, "Preparing the security code…")
+            scope.launch {
+              activeController = controller
+              verification.value = MatrixVerificationPrompt.Waiting("Preparing the security code…")
             }
           }
 
@@ -426,126 +398,41 @@ class MainActivity : ComponentActivity() {
                 when (data) {
                   is SessionVerificationData.Emojis ->
                       MatrixVerificationPrompt.Emojis(
-                          controller,
-                          data.emojis.map { MatrixSasEmoji(it.symbol(), it.description()) },
-                      )
+                          data.emojis.map { it.symbol() to it.description() })
                   is SessionVerificationData.Decimals ->
-                      MatrixVerificationPrompt.Decimals(
-                          controller,
-                          data.values.map { it.toInt() },
-                      )
+                      MatrixVerificationPrompt.Decimals(data.values.map { it.toInt() })
                 }
             data.destroy()
-            activityScope.launch { matrixVerification.value = prompt }
+            scope.launch {
+              activeController = controller
+              verification.value = prompt
+            }
           }
 
           override fun didFail() {
-            activityScope.launch {
-              matrixVerification.value =
-                  MatrixVerificationPrompt.Failed(controller, "Device verification failed.")
+            scope.launch {
+              verification.value = MatrixVerificationPrompt.Failed("Device verification failed.")
             }
           }
 
           override fun didCancel() {
-            activityScope.launch {
-              matrixVerification.value =
-                  MatrixVerificationPrompt.Failed(
-                      controller, "The other device cancelled verification.")
+            scope.launch {
+              verification.value =
+                  MatrixVerificationPrompt.Failed("The other device cancelled verification.")
             }
           }
 
           override fun didFinish() {
-            activityScope.launch {
-              matrixVerification.value = MatrixVerificationPrompt.Finished(controller)
+            scope.launch {
+              markMatrixVerified(matrixId)
+              verification.value = MatrixVerificationPrompt.Finished
             }
           }
         },
     )
   }
 
-  private fun acceptVerification(prompt: MatrixVerificationPrompt) {
-    val incoming = prompt as? MatrixVerificationPrompt.Incoming ?: return
-    activityScope.launch {
-      try {
-        incoming.controller.acknowledgeVerificationRequest(
-            incoming.details.senderProfile.userId,
-            incoming.details.flowId,
-        )
-        incoming.controller.acceptVerificationRequest()
-        matrixVerification.value =
-            MatrixVerificationPrompt.Waiting(
-                incoming.controller,
-                "Waiting for the other device to start emoji comparison…",
-            )
-      } catch (exception: Exception) {
-        showVerificationError(incoming.controller, exception)
-      }
-    }
-  }
-
-  private fun confirmVerification(prompt: MatrixVerificationPrompt) {
-    if (prompt !is MatrixVerificationPrompt.Emojis && prompt !is MatrixVerificationPrompt.Decimals)
-        return
-    activityScope.launch {
-      try {
-        prompt.controller.approveVerification()
-        matrixVerification.value =
-            MatrixVerificationPrompt.Waiting(prompt.controller, "Finishing device verification…")
-      } catch (exception: Exception) {
-        showVerificationError(prompt.controller, exception)
-      }
-    }
-  }
-
-  private fun mismatchVerification(prompt: MatrixVerificationPrompt) {
-    if (prompt !is MatrixVerificationPrompt.Emojis && prompt !is MatrixVerificationPrompt.Decimals)
-        return
-    activityScope.launch {
-      try {
-        prompt.controller.declineVerification()
-        matrixVerification.value =
-            MatrixVerificationPrompt.Failed(prompt.controller, "The security codes did not match.")
-      } catch (exception: Exception) {
-        showVerificationError(prompt.controller, exception)
-      }
-    }
-  }
-
-  private fun cancelVerification(prompt: MatrixVerificationPrompt) {
-    activityScope.launch {
-      try {
-        if (prompt is MatrixVerificationPrompt.Incoming) {
-          prompt.controller.acknowledgeVerificationRequest(
-              prompt.details.senderProfile.userId,
-              prompt.details.flowId,
-          )
-        }
-        prompt.controller.cancelVerification()
-      } catch (_: Exception) {
-        // The request may already have been cancelled by the other device.
-      } finally {
-        matrixVerification.value = null
-      }
-    }
-  }
-
-  private fun showVerificationError(
-      controller: SessionVerificationController,
-      exception: Exception,
-  ) {
-    matrixVerification.value =
-        MatrixVerificationPrompt.Failed(
-            controller,
-            exception.message ?: "Device verification failed.",
-        )
-  }
-
-  private fun hasPermission(permission: String): Boolean =
-      ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-  private fun hasNotificationPermission(): Boolean =
-      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-          hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+  private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
   private companion object {
     const val MATRIX_SSO_REDIRECT = "sms2email://matrix/sso"
