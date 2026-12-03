@@ -92,7 +92,9 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit,
     matrixRooms: Map<String, List<MatrixRoomOption>> = emptyMap(),
     loadingMatrix: Set<String> = emptySet(),
+    verifiedMatrix: Set<String> = emptySet(),
     onConnectMatrix: (MatrixPreference) -> Unit = {},
+    onVerifyMatrix: (MatrixPreference) -> Unit = {},
     onSelectMatrixRoom: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -170,8 +172,10 @@ fun SettingsScreen(
         availableSims = availableSims,
         rooms = matrixRooms,
         loadingMatrix = loadingMatrix,
+        verifiedMatrix = verifiedMatrix,
         onUpdate = { id, update -> scope.launch { updateMatrix(context, id, update) } },
         onConnect = onConnectMatrix,
+        onVerify = onVerifyMatrix,
         onSelectRoom = onSelectMatrixRoom,
         onRemove = { id -> scope.launch { removeMatrix(context, id) } },
     )
@@ -184,6 +188,9 @@ fun SettingsScreen(
     Button(
         onClick = {
           scope.launch {
+            val hasEligibleOutput =
+                config.emails.any { it.enabled && it.isConfigured() } ||
+                    config.matrix.any { it.enabled && it.isConfigured() }
             val report =
                 sendSms(
                     context,
@@ -191,7 +198,11 @@ fun SettingsScreen(
                     bypassInputFilter = true,
                 )
             val message =
-                if (report == 0) "No sender succeeded" else "Test sent to $report sender(s)"
+                when {
+                  report > 0 -> "Test sent to $report sender(s)"
+                  !hasEligibleOutput -> "No active configured sender."
+                  else -> "No sender succeeded"
+                }
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT)
                 .show()
           }
@@ -335,8 +346,10 @@ private fun MatrixCards(
     availableSims: List<AvailableSim>,
     rooms: Map<String, List<MatrixRoomOption>>,
     loadingMatrix: Set<String>,
+    verifiedMatrix: Set<String>,
     onUpdate: (String, (MatrixPreference) -> MatrixPreference) -> Unit,
     onConnect: (MatrixPreference) -> Unit,
+    onVerify: (MatrixPreference) -> Unit,
     onSelectRoom: (String, String) -> Unit,
     onRemove: (String) -> Unit,
 ) {
@@ -357,8 +370,10 @@ private fun MatrixCards(
             availableSims = availableSims,
             rooms = rooms[item.id].orEmpty(),
             loading = item.id in loadingMatrix,
+            deviceVerified = item.id in verifiedMatrix,
             onUpdate = onUpdate,
             onConnect = { onConnect(item) },
+            onVerify = { onVerify(item) },
             onSelectRoom = { roomId -> onSelectRoom(item.id, roomId) },
         )
       }
@@ -524,8 +539,16 @@ private fun EmailFields(
       onValueChange = { port.value = it },
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
   )
-  EncryptionMenu(
-      value = email.encryptionMode,
+  SelectionMenu(
+      label = "Encryption",
+      value = email.encryptionMode.label(),
+      options =
+          listOf(
+              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_STARTTLS,
+              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_SMTPS,
+              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_NONE,
+          ),
+      optionLabel = { it.label() },
       onSelect = { mode -> onUpdate(email.id) { it.copy(encryptionMode = mode) } },
   )
   if (warningText != null) {
@@ -589,62 +612,16 @@ private fun EmailFields(
   )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EncryptionMenu(
-    value: SmtpEncryptionMode,
-    onSelect: (SmtpEncryptionMode) -> Unit,
-) {
-  var expanded by rememberSaveable { mutableStateOf(false) }
-  ExposedDropdownMenuBox(
-      expanded = expanded,
-      onExpandedChange = { expanded = !expanded },
-      modifier = Modifier.fillMaxWidth(),
-  ) {
-    OutlinedTextField(
-        value = value.label(),
-        onValueChange = {},
-        readOnly = true,
-        singleLine = true,
-        label = { Text("Encryption") },
-        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-        modifier =
-            Modifier.menuAnchor(
-                    type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
-                    enabled = true,
-                )
-                .fillMaxWidth(),
-    )
-    ExposedDropdownMenu(
-        expanded = expanded,
-        onDismissRequest = { expanded = false },
-    ) {
-      listOf(
-              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_STARTTLS,
-              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_SMTPS,
-              SmtpEncryptionMode.SMTP_ENCRYPTION_MODE_NONE,
-          )
-          .forEach { mode ->
-            DropdownMenuItem(
-                text = { Text(mode.label()) },
-                onClick = {
-                  expanded = false
-                  onSelect(mode)
-                },
-            )
-          }
-    }
-  }
-}
-
 @Composable
 private fun MatrixFields(
     matrix: MatrixPreference,
     availableSims: List<AvailableSim>,
     rooms: List<MatrixRoomOption>,
     loading: Boolean,
+    deviceVerified: Boolean,
     onUpdate: (String, (MatrixPreference) -> MatrixPreference) -> Unit,
     onConnect: () -> Unit,
+    onVerify: () -> Unit,
     onSelectRoom: (String) -> Unit,
 ) {
   val homeserver =
@@ -675,6 +652,11 @@ private fun MatrixFields(
         text = "Connected as ${matrix.user}",
         style = MaterialTheme.typography.bodySmall,
     )
+    if (!loading && !deviceVerified) {
+      OutlinedButton(onClick = onVerify, modifier = Modifier.fillMaxWidth()) {
+        Text("Verify device with emojis")
+      }
+    }
   }
   if (rooms.isNotEmpty()) {
     val selectedRoom = rooms.firstOrNull { it.id == matrix.roomId }
