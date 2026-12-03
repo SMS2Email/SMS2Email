@@ -1,3 +1,9 @@
+# [1.3.0](https://github.com/SMS2Email/SMS2Email/compare/v1.2.0...v1.3.0) (2026-12-03)
+
+### Features
+
+* migrate to matrix-rust-sdk ([#148](https://github.com/SMS2Email/SMS2Email/issues/148)) ([3be19f8](https://github.com/SMS2Email/SMS2Email/commit/3be19f8a15ef5e657507720c58b588ba8152898a))
+
 # [1.2.0](https://github.com/SMS2Email/SMS2Email/compare/v1.1.40...v1.2.0) (2026-11-15)
 
 
