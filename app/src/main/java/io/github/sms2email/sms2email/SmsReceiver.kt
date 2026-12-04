@@ -25,6 +25,7 @@ class SmsReceiver : BroadcastReceiver() {
       } catch (_: Throwable) {
         notifySmsForwarding(context, event, 0, 0)
       } finally {
+        runCatching { notifyIfCompanionLost(context.applicationContext) }
         pendingResult.finish()
       }
     }
