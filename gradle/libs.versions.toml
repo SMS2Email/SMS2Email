@@ -2,7 +2,7 @@
 aboutLibraries = "15.3.0"
 agp = "9.5.3"
 androidMail = "1.6.8"
-matrixRustSdk = "26.11.17"
+matrixRustSdk = "26.12.02"
 datastoreProto = "1.2.1"
 materialIconsExtended = "1.7.8"
 protobufPlugin = "0.10.1"
