@@ -55,7 +55,8 @@ fun MatrixVerificationDialog(
     }
     AlertDialog(
         onDismissRequest = onDone,
-        confirmButton = { Button(onClick = onDone) { Text("Done (${seconds}s)") } },
+        title = { Text("Verification completed") },
+        confirmButton = { Button(onClick = onDone) { Text("OK (${seconds}s)") } },
     )
     return
   }

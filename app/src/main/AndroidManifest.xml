@@ -6,6 +6,10 @@
         android:name="android.hardware.telephony"
         android:required="true"
         tools:ignore="UnnecessaryRequiredFeature" />
+    <!-- Used to avoid the Android 17 OTP SMS delay, see CompanionPairing.kt. -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
     <!-- Required to receive SMS messages. -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- Required to identify the active SIM slots. -->

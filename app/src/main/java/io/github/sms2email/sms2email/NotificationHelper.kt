@@ -2,6 +2,7 @@ package io.github.sms2email.sms2email
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -52,12 +53,13 @@ fun notifySmsForwarding(
   )
 }
 
-private fun notify(
+internal fun notify(
     context: Context,
     id: Int,
     title: String,
     text: String,
     icon: Int,
+    contentIntent: PendingIntent? = null,
 ) {
   runCatching {
     createNotificationChannel(context)
@@ -69,6 +71,7 @@ private fun notify(
             .setContentText(text)
             .setSmallIcon(icon)
             .setAutoCancel(true)
+            .apply { contentIntent?.let(::setContentIntent) }
             .build(),
     )
   }
