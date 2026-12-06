@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -238,6 +240,7 @@ private fun CompanionCard(
     onRemove: () -> Unit,
 ) {
   val paired = devices.isNotEmpty()
+  var confirmRemove by rememberSaveable { mutableStateOf(false) }
   Card(
       modifier = Modifier.fillMaxWidth(),
       colors =
@@ -257,8 +260,8 @@ private fun CompanionCard(
       if (!paired) {
         Text(
             "Android 17 delays SMS verification codes by 3 hours for most apps. " +
-                "Associating any Bluetooth device exempts SMS2Email; the device does not need " +
-                "to stay connected or nearby.",
+                "Pairing any Bluetooth device here avoids this delay, even if the Bluetooth device is not " +
+                "connected or nearby.",
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -266,12 +269,51 @@ private fun CompanionCard(
           Text("Associate a companion device")
         }
       } else {
-        OutlinedButton(onClick = onRemove, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        OutlinedButton(
+            onClick = { confirmRemove = true },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        ) {
           Text("Remove association")
         }
       }
     }
   }
+  if (confirmRemove) {
+    ConfirmDialog(
+        title = "Remove association?",
+        text =
+            "Without device paring, SMS verification codes may be delayed by 3 hours on Android 17.",
+        confirmLabel = "Remove",
+        onConfirm = onRemove,
+        onDismiss = { confirmRemove = false },
+    )
+  }
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+  AlertDialog(
+      onDismissRequest = onDismiss,
+      title = { Text(title) },
+      text = { Text(text) },
+      confirmButton = {
+        TextButton(
+            onClick = {
+              onDismiss()
+              onConfirm()
+            },
+        ) {
+          Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
 }
 
 @Composable
@@ -436,9 +478,17 @@ private fun AddOutputMenu(
   var expanded by rememberSaveable { mutableStateOf(false) }
   Box(modifier = Modifier.fillMaxWidth()) {
     OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
         Text("Add...")
-        Text("⌄")
+        Icon(
+            imageVector = if (expanded) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.rotate(90f),
+        )
       }
     }
     DropdownMenu(
@@ -475,6 +525,7 @@ private fun SenderCard(
     content: @Composable () -> Unit,
 ) {
   var expanded by rememberSaveable(id) { mutableStateOf(false) }
+  var confirmRemove by rememberSaveable(id) { mutableStateOf(false) }
   Card(modifier = Modifier.fillMaxWidth().animateContentSize()) {
     Column(modifier = Modifier.padding(12.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
@@ -483,12 +534,12 @@ private fun SenderCard(
           Text(label, style = MaterialTheme.typography.titleMedium)
           if (incomplete) {
             Text(
-                "Incomplete configuration",
+                "Incomplete",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)
           }
         }
-        IconButton(onClick = onRemove) {
+        IconButton(onClick = { confirmRemove = true }) {
           Icon(
               Icons.Default.Delete,
               contentDescription = "Discard $label",
@@ -507,6 +558,15 @@ private fun SenderCard(
         Column(verticalArrangement = Arrangement.spacedBy(settingsSpacing)) { content() }
       }
     }
+  }
+  if (confirmRemove) {
+    ConfirmDialog(
+        title = "Remove $label?",
+        text = "This removes $label and its settings.",
+        confirmLabel = "Remove",
+        onConfirm = onRemove,
+        onDismiss = { confirmRemove = false },
+    )
   }
 }
 
@@ -699,9 +759,17 @@ private fun MatrixFields(
         text = "Connected as ${matrix.user}",
         style = MaterialTheme.typography.bodySmall,
     )
-    if (!loading && !deviceVerified) {
-      OutlinedButton(onClick = onVerify, modifier = Modifier.fillMaxWidth()) {
-        Text("Verify device with emojis")
+    if (!loading) {
+      if (deviceVerified) {
+        Text(
+            text = "✓ Device verified",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+      } else {
+        Button(onClick = onVerify, modifier = Modifier.fillMaxWidth()) {
+          Text("Verify device with emojis")
+        }
       }
     }
   }
@@ -714,7 +782,7 @@ private fun MatrixFields(
         optionLabel = { it.name },
         onSelect = { onSelectRoom(it.id) },
     )
-  } else if (matrix.user.isNotBlank()) {
+  } else if (!loading && matrix.user.isNotBlank()) {
     Text("No joined rooms found.", style = MaterialTheme.typography.bodySmall)
   }
 }
