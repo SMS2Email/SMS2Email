@@ -1,0 +1,2 @@
+Features:
+* companion device association to avoid Android 17 OTP SMS delay (#160)

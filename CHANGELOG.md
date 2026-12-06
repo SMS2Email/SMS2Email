@@ -1,3 +1,9 @@
+# [1.4.0](https://github.com/SMS2Email/SMS2Email/compare/v1.3.1...v1.4.0) (2026-12-06)
+
+### Features
+
+* companion device association to avoid Android 17 OTP SMS delay ([#160](https://github.com/SMS2Email/SMS2Email/issues/160)) ([3eb1bd5](https://github.com/SMS2Email/SMS2Email/commit/3eb1bd5ed18ff0d396be5bb5580be2ced2a9bfa9))
+
 ## [1.3.1](https://github.com/SMS2Email/SMS2Email/compare/v1.3.0...v1.3.1) (2026-12-04)
 
 ### Bug Fixes
