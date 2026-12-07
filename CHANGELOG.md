@@ -1,3 +1,9 @@
+## [1.4.1](https://github.com/SMS2Email/SMS2Email/compare/v1.4.0...v1.4.1) (2026-12-07)
+
+### Bug Fixes
+
+* keep JavaMail when shrinking ([#162](https://github.com/SMS2Email/SMS2Email/issues/162)) ([48763d9](https://github.com/SMS2Email/SMS2Email/commit/48763d98051a4e52e96ffbc8c9a7c0a8451fd043))
+
 # [1.4.0](https://github.com/SMS2Email/SMS2Email/compare/v1.3.1...v1.4.0) (2026-12-06)
 
 ### Features
