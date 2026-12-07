@@ -20,6 +20,9 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
+# JavaMail discovers the SMTP transport by class name.
+-keep class com.sun.mail.smtp.** { *; }
+
 # The Matrix Rust SDK looks up this JNI entry point by its fully qualified name.
 -keep class org.matrix.rustsdk.Android { *; }
 
