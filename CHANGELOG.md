@@ -1,3 +1,9 @@
+## [1.4.2](https://github.com/SMS2Email/SMS2Email/compare/v1.4.1...v1.4.2) (2026-12-16)
+
+### Bug Fixes
+
+* prevent concurrent Matrix SAS starts from timing out ([#166](https://github.com/SMS2Email/SMS2Email/issues/166)) ([84f8d1e](https://github.com/SMS2Email/SMS2Email/commit/84f8d1e62d7b44d6799aec590de1d653af2d5abc))
+
 ## [1.4.1](https://github.com/SMS2Email/SMS2Email/compare/v1.4.0...v1.4.1) (2026-12-07)
 
 ### Bug Fixes
