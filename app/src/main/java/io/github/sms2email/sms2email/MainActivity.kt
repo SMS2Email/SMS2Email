@@ -43,11 +43,13 @@ import io.github.sms2email.sms2email.ui.MatrixVerificationDialog
 import io.github.sms2email.sms2email.ui.MatrixVerificationPrompt
 import io.github.sms2email.sms2email.ui.SettingsScreen
 import io.github.sms2email.sms2email.ui.theme.SMS2EmailTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val attachedControllers = mutableSetOf<SessionVerificationController>()
   private var activeController: SessionVerificationController? = null
+  private var sasStartJob: Job? = null
   private var loginJob: Job? = null
   private var pendingLogin: Triple<MatrixPreference, Client, SsoHandler>? = null
   private var handledCallback: String? = null
@@ -177,6 +180,7 @@ class MainActivity : ComponentActivity() {
                   }
                 },
                 onCancel = {
+                  cancelPendingSasStart()
                   scope.launch {
                     runCatching {
                       activeController?.let { controller ->
@@ -346,6 +350,7 @@ class MainActivity : ComponentActivity() {
       try {
         val session = getMatrixSession(this@MainActivity, matrix)
         attachVerificationDelegate(matrix.id, session)
+        cancelPendingSasStart()
         activeController = session.verificationController
         verification.value =
             MatrixVerificationPrompt.Waiting(
@@ -392,6 +397,29 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun startSasAfterPeerGracePeriod(controller: SessionVerificationController) {
+    cancelPendingSasStart()
+    sasStartJob =
+        scope.launch {
+          delay(1_000)
+          if (activeController !== controller) return@launch
+          verification.value = MatrixVerificationPrompt.Waiting("Starting emoji comparison…")
+          try {
+            controller.startSasVerification()
+          } catch (error: CancellationException) {
+            throw error
+          } catch (error: Throwable) {
+            verification.value =
+                MatrixVerificationPrompt.Failed(error.message ?: "Device verification failed.")
+          }
+        }
+  }
+
+  private fun cancelPendingSasStart() {
+    sasStartJob?.cancel()
+    sasStartJob = null
+  }
+
   private fun attachVerificationDelegate(matrixId: String, session: MatrixSdkSession) {
     val controller = session.verificationController
     if (!attachedControllers.add(controller)) return
@@ -410,15 +438,15 @@ class MainActivity : ComponentActivity() {
           }
 
           override fun didAcceptVerificationRequest() {
-            activeController = controller
-            runVerification {
-              it.startSasVerification()
-              verification.value = MatrixVerificationPrompt.Waiting("Starting emoji comparison…")
+            scope.launch {
+              activeController = controller
+              startSasAfterPeerGracePeriod(controller)
             }
           }
 
           override fun didStartSasVerification() {
             scope.launch {
+              cancelPendingSasStart()
               activeController = controller
               verification.value = MatrixVerificationPrompt.Waiting("Preparing the security code…")
             }
@@ -442,12 +470,14 @@ class MainActivity : ComponentActivity() {
 
           override fun didFail() {
             scope.launch {
+              cancelPendingSasStart()
               verification.value = MatrixVerificationPrompt.Failed("Device verification failed.")
             }
           }
 
           override fun didCancel() {
             scope.launch {
+              cancelPendingSasStart()
               verification.value =
                   MatrixVerificationPrompt.Failed("The other device cancelled verification.")
             }
