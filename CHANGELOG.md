@@ -1,3 +1,9 @@
+## [1.4.4](https://github.com/SMS2Email/SMS2Email/compare/v1.4.3...v1.4.4) (2026-12-17)
+
+### Bug Fixes
+
+* **deps:** update protobuf monorepo to v4.37.0 ([#163](https://github.com/SMS2Email/SMS2Email/issues/163)) ([6c11966](https://github.com/SMS2Email/SMS2Email/commit/6c11966211ca6107cfebd85289703f9ab5ba16e6))
+
 ## [1.4.3](https://github.com/SMS2Email/SMS2Email/compare/v1.4.2...v1.4.3) (2026-12-17)
 
 ### Bug Fixes
