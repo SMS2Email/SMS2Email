@@ -1,3 +1,9 @@
+## [1.4.3](https://github.com/SMS2Email/SMS2Email/compare/v1.4.2...v1.4.3) (2026-12-17)
+
+### Bug Fixes
+
+* **deps:** update dependency org.matrix.rustcomponents:sdk-android to v26.12.15 ([#167](https://github.com/SMS2Email/SMS2Email/issues/167)) ([b375e1b](https://github.com/SMS2Email/SMS2Email/commit/b375e1b87f9c6f3f8a049ffb3623fccf4b438992))
+
 ## [1.4.2](https://github.com/SMS2Email/SMS2Email/compare/v1.4.1...v1.4.2) (2026-12-16)
 
 ### Bug Fixes

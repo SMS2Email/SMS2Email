@@ -1,0 +1,2 @@
+Bug Fixes:
+* deps: update dependency org.matrix.rustcomponents:sdk-android to v26.12.15 (#167)
