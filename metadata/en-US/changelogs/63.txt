@@ -1,0 +1,2 @@
+Bug Fixes:
+* deps: update protobuf monorepo to v4.37.1 (#170)
