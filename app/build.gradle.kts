@@ -27,8 +27,8 @@ android {
     applicationId = "io.github.sms2email.sms2email"
     minSdk = 23
     targetSdk = 37
-    versionCode = 61
-    versionName = "1.4.4"
+    versionCode = 62
+    versionName = "1.4.5"
     base.archivesName = "SMS2Email-v" + versionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

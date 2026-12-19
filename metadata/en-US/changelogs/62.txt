@@ -1,0 +1,2 @@
+Bug Fixes:
+* deps: update dependency androidx.activity:activity-compose to v1.13.1 (#169)

@@ -1,3 +1,9 @@
+## [1.4.5](https://github.com/SMS2Email/SMS2Email/compare/v1.4.4...v1.4.5) (2026-12-19)
+
+### Bug Fixes
+
+* **deps:** update dependency androidx.activity:activity-compose to v1.13.1 ([#169](https://github.com/SMS2Email/SMS2Email/issues/169)) ([1f463c8](https://github.com/SMS2Email/SMS2Email/commit/1f463c8d27c17cb25f14c463997f6d737827c912))
+
 ## [1.4.4](https://github.com/SMS2Email/SMS2Email/compare/v1.4.3...v1.4.4) (2026-12-17)
 
 ### Bug Fixes
